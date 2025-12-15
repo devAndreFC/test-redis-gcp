@@ -1,0 +1,57 @@
+name: Deploy Cloud Run
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  REGION: us-east1
+  SERVICE_NAME: sing-app-backend-agenthub-hml
+  REPO_NAME: sing-app-agenthub-hml
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Autenticação principal com GCP
+      - name: Autenticar com GCP
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      # Configuração do gcloud CLI
+      - name: Configurar gcloud
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+      # Autenticação Docker
+      - name: Configurar Docker para Artifact Registry
+        run: gcloud auth configure-docker us-east1-docker.pkg.dev --quiet
+
+      # Build & Push da imagem
+      - name: Build e Push da imagem Docker
+        run: |
+          IMAGE=us-east1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.SERVICE_NAME }}:backend-${{ github.sha }}
+          echo "Building image: $IMAGE"
+          docker build -t $IMAGE .
+          docker push $IMAGE
+
+      # Deploy da imagem no Cloud Run
+      - name: Deploy Cloud Run
+        run: |
+          IMAGE=us-east1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.SERVICE_NAME }}:backend-${{ github.sha }}
+          gcloud run deploy ${{ env.SERVICE_NAME }} \
+            --image $IMAGE \
+            --region ${{ env.REGION }} \
+            --platform managed \
+            --allow-unauthenticated \
+            --set-env-vars "ALLOWED_HOSTS=*,DJANGO_DEBUG=0,LOG_LEVEL=INFO,DJANGO_LOG_LEVEL=WARNING,COUNTER_TTL_MINUTES=0,REDIS_URL=${{ secrets.REDIS_URL }},SECRET_KEY=${{ secrets.SECRET_KEY }}"
